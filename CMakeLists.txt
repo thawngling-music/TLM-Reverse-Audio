@@ -6,7 +6,7 @@ set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "" FORCE)
 
 # ---- Change the name / version here only ----
 set(TLM_PRODUCT_NAME "TLM Reverse")
-set(TLM_VERSION "0.1.0")
+set(TLM_VERSION "0.2.0")
 set(TLM_COMPANY "TLM")
 set(TLM_BUNDLE_ID "com.tlm.tlmreverse")
 
