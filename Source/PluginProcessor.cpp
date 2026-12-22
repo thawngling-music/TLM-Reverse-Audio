@@ -14,6 +14,94 @@ TLMProcessor::~TLMProcessor()
     pool.removeAllJobs (true, 30000);
 }
 
+void TLMProcessor::startCapture (double seconds)
+{
+    playing = 0;
+    livePlaying = false;
+    captureTarget = juce::jmax (1, (int) (seconds * hostRate));
+    captureBuffer.setSize (2, captureTarget);
+    captureBuffer.clear();
+    captureWrite = 0;
+    captureReady = false;
+    capturing = true;
+    sendChangeMessage();
+}
+
+void TLMProcessor::stopLive()
+{
+    capturing = false;
+    livePlaying = false;
+    sendChangeMessage();
+}
+
+void TLMProcessor::setLiveSpeed (float speed)
+{
+    liveSpeed = juce::jlimit (0.25f, 2.0f, speed);
+    if (capturedOriginal != nullptr)
+        bakeLive();
+}
+
+void TLMProcessor::finalizeCapture()
+{
+    if (! captureReady.exchange (false))
+        return;
+
+    auto original = std::make_shared<AudioData>();
+    original->sampleRate = hostRate;
+    original->bits = 24;
+    original->samples = captureBuffer;
+    AudioEngine::buildPeaks (*original);
+    capturedOriginal = original;
+    mode = audio;
+    bakeLive();
+}
+
+void TLMProcessor::bakeLive()
+{
+    if (capturedOriginal == nullptr)
+        return;
+
+    Settings s;
+    { const juce::ScopedLock sl (stateLock); s = settings; }
+    auto reversed = AudioEngine::reverse (*capturedOriginal, s);
+
+    const float speed = liveSpeed.load();
+    if (std::abs (speed - 1.0f) > 0.001f)
+    {
+        const int inLength = reversed->samples.getNumSamples();
+        const int outLength = juce::jmax (1, (int) (inLength / speed));
+        juce::AudioBuffer<float> stretched (reversed->samples.getNumChannels(), outLength);
+        for (int c = 0; c < stretched.getNumChannels(); ++c)
+        {
+            const float* src = reversed->samples.getReadPointer (c);
+            float* dst = stretched.getWritePointer (c);
+            for (int i = 0; i < outLength; ++i)
+            {
+                const double pos = i * (double) speed;
+                const int index = juce::jmin ((int) pos, inLength - 1);
+                const int next = juce::jmin (index + 1, inLength - 1);
+                const float frac = (float) (pos - index);
+                dst[i] = src[index] + frac * (src[next] - src[index]);
+            }
+        }
+        reversed->samples = stretched;
+        AudioEngine::buildPeaks (*reversed);
+    }
+
+    auto doc = std::make_shared<Document>();
+    doc->source = juce::File::getSpecialLocation (juce::File::userMusicDirectory)
+                      .getChildFile ("TLM Reverse").getChildFile ("live_capture.wav");
+    doc->original = capturedOriginal;
+    doc->reversed = reversed;
+    doc->output = Exporter::makeTempFile ("live_reverse.wav");
+    Exporter::writeWav (*reversed, doc->output);
+    Exporter::keepCopy (doc->output);   // also saved in ~/Music/TLM Reverse for Finder drag-in
+    publish (audio, doc);
+    livePosition = 0.0;
+    livePlaying = true;
+    sendChangeMessage();
+}
+
 void TLMProcessor::loadFile (const juce::File& file)
 {
     const bool isMidi = file.hasFileExtension ("mid;midi");
@@ -170,6 +258,47 @@ void TLMProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuf
     juce::ScopedNoDenormals noDenormals;
     for (int c = getTotalNumInputChannels(); c < buffer.getNumChannels(); ++c)
         buffer.clear (c, 0, buffer.getNumSamples());
+
+    if (capturing.load())
+    {
+        const int count = juce::jmin (buffer.getNumSamples(), captureTarget - captureWrite);
+        for (int c = 0; c < 2; ++c)
+            captureBuffer.copyFrom (c, captureWrite, buffer,
+                                    juce::jmin (c, buffer.getNumChannels() - 1), 0, count);
+        captureWrite += count;
+        if (captureWrite >= captureTarget)
+        {
+            capturing = false;
+            captureReady = true;   // editor timer finalizes on the message thread
+        }
+        return;   // dry input passes through while capturing
+    }
+
+    if (livePlaying.load())
+    {
+        const juce::SpinLock::ScopedTryLockType liveLock (docLock);
+        const auto* liveDoc = docs[audio].get();
+        if (liveLock.isLocked() && liveDoc != nullptr && liveDoc->reversed != nullptr)
+        {
+            const auto& d = *liveDoc->reversed;
+            const int length = d.samples.getNumSamples();
+            const float mix = liveMix.load();
+            double pos = livePosition.load();
+            for (int i = 0; i < buffer.getNumSamples(); ++i, pos += 1.0)
+            {
+                if (pos >= length) pos = std::fmod (pos, (double) length);
+                const int index = (int) pos;
+                for (int c = 0; c < buffer.getNumChannels(); ++c)
+                {
+                    const float dry = buffer.getSample (c, i);
+                    const float wet = d.samples.getSample (juce::jmin (c, d.samples.getNumChannels() - 1), index);
+                    buffer.setSample (c, i, dry * (1.0f - mix) + wet * mix);
+                }
+            }
+            livePosition = pos;
+            return;
+        }
+    }
 
     const juce::SpinLock::ScopedTryLockType sl (docLock);
     const int which = playing.load();

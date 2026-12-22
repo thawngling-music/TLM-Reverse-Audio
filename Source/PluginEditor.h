@@ -3,7 +3,7 @@
 #include "ui/Controls.h"
 #include "ui/Views.h"
 
-// Fixed 960 x 420 layout; the editor scales it
+// Fixed 960 x 486 layout; the editor scales it
 class MainView : public juce::Component, public juce::FileDragAndDropTarget,
                  private juce::ChangeListener, private juce::Timer
 {
@@ -29,8 +29,10 @@ private:
                 playB { RoundButton::play, Theme::greenTop, Theme::greenBottom },
                 flip { RoundButton::arrow, Theme::blueTop, Theme::blueBottom };
     juce::TextButton audioTab { "AUDIO" }, midiTab { "MIDI" }, loop { "LOOP" },
-                     normalize { "NORMALIZE" }, trim { "TRIM" }, exportButton { "EXPORT WAV" };
-    juce::Slider fade;
+                     normalize { "NORMALIZE" }, trim { "TRIM" }, exportButton { "EXPORT WAV" },
+                     captureButton { "CAPTURE" }, lengthButton { "2.0 s" }, stopButton { "STOP" };
+    juce::Slider fade, speed, mix;
+    double captureSeconds = 2.0;
     DragHandle drag;
     std::unique_ptr<juce::FileChooser> chooser;
 };

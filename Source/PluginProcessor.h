@@ -22,6 +22,15 @@ public:
     std::shared_ptr<const Document> getDocument() const;
     juce::String getError() const;
 
+    // Live capture: record the track input, then loop it back reversed
+    void startCapture (double seconds);
+    void stopLive();
+    void setLiveSpeed (float speed);          // 0.25 .. 2.0, baked into the reversed copy
+    bool captureFinished() const { return captureReady.load(); }
+    void finalizeCapture();                   // message thread only
+    std::atomic<bool> capturing { false }, livePlaying { false };
+    std::atomic<float> liveSpeed { 1.0f }, liveMix { 1.0f };
+
     void togglePlay (int which);              // 1 = original, 2 = reversed
     void seek (int which, double proportion);
     int getPlaying() const            { return playing.load(); }
@@ -50,6 +59,7 @@ public:
     void setStateInformation (const void*, int) override;
 
 private:
+    void bakeLive();
     void rebuild (int slot);
     void publish (int slot, std::shared_ptr<const Document>);
     std::shared_ptr<const Document> getSlot (int slot) const;
@@ -63,5 +73,10 @@ private:
     std::atomic<int> generation[2] { 0, 0 }, playing { 0 };
     std::atomic<double> position { 0.0 };
     double hostRate = 44100.0;
+    juce::AudioBuffer<float> captureBuffer;
+    int captureWrite = 0, captureTarget = 0;
+    std::atomic<bool> captureReady { false };
+    std::atomic<double> livePosition { 0.0 };
+    std::shared_ptr<AudioData> capturedOriginal;   // message thread only
     juce::ThreadPool pool { 1 };
 };

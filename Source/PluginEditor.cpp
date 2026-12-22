@@ -4,7 +4,8 @@
 MainView::MainView (TLMProcessor& p) : processor (p)
 {
     for (auto* c : std::initializer_list<juce::Component*> { &original, &reversed, &playA, &playB, &flip,
-             &audioTab, &midiTab, &fade, &loop, &normalize, &trim, &drag, &exportButton })
+             &audioTab, &midiTab, &fade, &loop, &normalize, &trim, &drag, &exportButton,
+             &captureButton, &lengthButton, &stopButton, &speed, &mix })
         addAndMakeVisible (c);
 
     original.setBounds (16, 58, 428, 296);
@@ -20,6 +21,13 @@ MainView::MainView (TLMProcessor& p) : processor (p)
     trim.setBounds (472, 372, 70, 30);
     drag.setBounds (660, 370, 150, 34);
     exportButton.setBounds (820, 370, 124, 34);
+    captureButton.setBounds (150, 426, 130, 34);
+    lengthButton.setBounds (288, 426, 70, 34);
+    speed.setBounds (432, 426, 196, 34);
+    mix.setBounds (706, 426, 150, 34);
+    stopButton.setBounds (872, 426, 72, 34);
+    captureButton.getProperties().set ("blue", true);
+    captureButton.setColour (juce::TextButton::textColourOffId, juce::Colours::white);
     exportButton.getProperties().set ("blue", true);
     exportButton.setColour (juce::TextButton::textColourOffId, juce::Colours::white);
 
@@ -44,6 +52,30 @@ MainView::MainView (TLMProcessor& p) : processor (p)
     flip.onClick = [this] { processor.seek (2, 0.0); };
     original.onSeek = [this] (double x) { processor.seek (1, x); };
     reversed.onSeek = [this] (double x) { processor.seek (2, x); };
+    speed.setSliderStyle (juce::Slider::LinearHorizontal);
+    speed.setTextBoxStyle (juce::Slider::TextBoxRight, false, 56, 22);
+    speed.setRange (0.25, 2.0, 0.05);
+    speed.setValue (1.0, juce::dontSendNotification);
+    speed.setTextValueSuffix (" x");
+    speed.onDragEnd = [this] { processor.setLiveSpeed ((float) speed.getValue()); };
+    speed.onValueChange = [this] { if (! speed.isMouseButtonDown (true))
+                                       processor.setLiveSpeed ((float) speed.getValue()); };
+    mix.setSliderStyle (juce::Slider::LinearHorizontal);
+    mix.setTextBoxStyle (juce::Slider::TextBoxRight, false, 48, 22);
+    mix.setRange (0.0, 100.0, 1.0);
+    mix.setValue (100.0, juce::dontSendNotification);
+    mix.setTextValueSuffix (" %");
+    mix.onValueChange = [this] { processor.liveMix = (float) mix.getValue() / 100.0f; };
+    captureButton.onClick = [this] { processor.startCapture (captureSeconds); };
+    stopButton.onClick = [this] { processor.stopLive(); };
+    lengthButton.onClick = [this]
+    {
+        const double options[] = { 0.5, 1.0, 2.0, 4.0, 8.0 };
+        int i = 0;
+        while (i < 4 && options[i] <= captureSeconds) ++i;
+        captureSeconds = options[i];
+        lengthButton.setButtonText (juce::String (captureSeconds, 1) + " s");
+    };
     original.onBrowse = [this] { browse(); };
     drag.getFile = [this] { return doc != nullptr ? Exporter::keepCopy (doc->output) : juce::File(); };
     exportButton.onClick = [this] { exportFile(); };
@@ -93,6 +125,9 @@ void MainView::refresh()
 
 void MainView::timerCallback()
 {
+    if (processor.captureFinished())
+        processor.finalizeCapture();
+    captureButton.setButtonText (processor.capturing.load() ? "REC..." : "CAPTURE");
     original.setPlayhead (processor.getPlayhead (1));
     reversed.setPlayhead (processor.getPlayhead (2));
     playA.setPlaying (processor.getPlaying() == 1);
@@ -102,7 +137,7 @@ void MainView::timerCallback()
 
 void MainView::paint (juce::Graphics& g)
 {
-    g.setGradientFill (juce::ColourGradient::vertical (Theme::bgTop, 0.0f, Theme::bgBottom, 420.0f));
+    g.setGradientFill (juce::ColourGradient::vertical (Theme::bgTop, 0.0f, Theme::bgBottom, 486.0f));
     g.fillAll();
 
     g.setColour (Theme::text);
@@ -141,6 +176,11 @@ void MainView::paint (juce::Graphics& g)
     g.setFont (Theme::font (11.0f, juce::Font::bold));
     g.drawText ("FADE", 16, 372, 44, 30, juce::Justification::centredLeft);
     g.drawText ("REVERSE", 440, 220, 80, 16, juce::Justification::centred);
+    g.setColour (Theme::accent);
+    g.drawText ("LIVE REVERSE", 16, 426, 130, 34, juce::Justification::centredLeft);
+    g.setColour (Theme::dim);
+    g.drawText ("SPEED", 370, 426, 60, 34, juce::Justification::centredLeft);
+    g.drawText ("MIX", 664, 426, 40, 34, juce::Justification::centredLeft);
 }
 
 void MainView::browse()
@@ -174,11 +214,11 @@ TLMEditor::TLMEditor (TLMProcessor& p) : AudioProcessorEditor (p), view (p)
 {
     setLookAndFeel (&look);
     addAndMakeVisible (view);
-    view.setSize (960, 420);
+    view.setSize (960, 486);
     setResizable (true, true);
-    setResizeLimits (720, 315, 1920, 840);
-    getConstrainer()->setFixedAspectRatio (960.0 / 420.0);
-    setSize (960, 420);
+    setResizeLimits (720, 365, 1920, 972);
+    getConstrainer()->setFixedAspectRatio (960.0 / 486.0);
+    setSize (960, 486);
 }
 
 void TLMEditor::resized()
