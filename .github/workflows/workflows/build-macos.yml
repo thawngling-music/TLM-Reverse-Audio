@@ -1,0 +1,63 @@
+name: Build macOS
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 60
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Cache JUCE download
+        uses: actions/cache@v4
+        with:
+          path: build/_deps
+          key: juce-${{ hashFiles('CMakeLists.txt') }}
+
+      - name: Configure
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build --config Release --parallel 3
+
+      - name: Sign (ad-hoc) and verify universal binary
+        run: |
+          set -euo pipefail
+          OUT="build/TLMReverse_artefacts/Release"
+          for B in "$OUT/VST3/TLM Reverse.vst3" \
+                   "$OUT/AU/TLM Reverse.component" \
+                   "$OUT/Standalone/TLM Reverse.app"; do
+            codesign --force --deep --sign - "$B"
+            codesign --verify --deep --strict "$B"
+            BIN="$B/Contents/MacOS/TLM Reverse"
+            lipo "$BIN" -verify_arch arm64 x86_64
+          done
+
+      - name: Validate AU (informational)
+        continue-on-error: true
+        run: |
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R "build/TLMReverse_artefacts/Release/AU/TLM Reverse.component" \
+                ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar 2>/dev/null || true
+          sleep 5
+          auval -v aufx Trev Tlmx
+
+      - name: Package
+        run: |
+          mkdir -p dist
+          cd build/TLMReverse_artefacts/Release
+          ditto -c -k --keepParent "VST3/TLM Reverse.vst3" "$GITHUB_WORKSPACE/dist/TLMReverse-VST3.zip"
+          ditto -c -k --keepParent "AU/TLM Reverse.component" "$GITHUB_WORKSPACE/dist/TLMReverse-AU.zip"
+          ditto -c -k --keepParent "Standalone/TLM Reverse.app" "$GITHUB_WORKSPACE/dist/TLMReverse-Standalone.zip"
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: TLMReverse-macOS
+          path: dist/*.zip
+          if-no-files-found: error
